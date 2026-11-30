@@ -21,6 +21,15 @@
       pointer-events: none;
     }
     #coordinates:empty { display: none; }
+    .threat-level--low { color: #5a9e55; }
+    .threat-level--medium { color: #d88900; }
+    .threat-level--high { color: #d62828; }
+    .threat-level--extreme { color: #8b0000; }
+    .legendary-positive {
+      color: #9c6a00;
+      font-weight: 700;
+      text-shadow: 0 0 3px #ffd700, 0 0 8px rgba(255, 215, 0, 0.8);
+    }
   </style>
 </head>
 <body>
@@ -328,8 +337,7 @@
         popup.append(title);
         const details = [
           ['Area', values['Area Type']],
-          ['Sheet coordinates', `X ${x}, Y ${y}, Z ${z}`],
-          ['Approx. map position', `X ${mapPosition.x}, Z ${mapPosition.z}`],
+          ['Coordinates', `X ${x}, Y ${y}, Z ${z}`],
           ['Chests', values['Number of Chests']],
           ['Mob threat', values['Mob Threat']],
           ['Bandit threat', values['Bandit Threat']],
@@ -338,7 +346,26 @@
         details.forEach(([label, value]) => {
           if (!value) return;
           const line = document.createElement('div');
-          line.textContent = `${label}: ${value}`;
+          if (label === 'Legendary' && value.trim().toLowerCase() === 'yes') {
+            line.classList.add('legendary-positive');
+          }
+          line.append(`${label}: `);
+          if (label === 'Mob threat' || label === 'Bandit threat') {
+            const parts = value.split(/\b(Low|Medium|High|Extreme)\b/gi);
+            parts.forEach(part => {
+              const level = part.toLowerCase();
+              if (!['low', 'medium', 'high', 'extreme'].includes(level)) {
+                line.append(document.createTextNode(part));
+                return;
+              }
+              const coloredLevel = document.createElement('span');
+              coloredLevel.className = `threat-level--${level}`;
+              coloredLevel.textContent = part;
+              line.append(coloredLevel);
+            });
+          } else {
+            line.append(document.createTextNode(value));
+          }
           popup.append(line);
         });
 
@@ -402,7 +429,7 @@
           return;
         }
 
-        coordinates.textContent = `X: ${x}  Y: ~${estimatedY}  Z: ${z}`;
+        coordinates.textContent = `X: ${x}  Z: ${z}`;
       });
 
       map.on('mouseout', () => {
