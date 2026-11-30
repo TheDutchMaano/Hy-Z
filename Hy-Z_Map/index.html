@@ -1,0 +1,418 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>3D Map</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+  <style>
+    html, body, #map { height: 100%; margin: 0; background: #1a1a1a; }
+    .leaflet-container { background: #1a1a1a; }
+    #coordinates {
+      position: absolute;
+      z-index: 1000;
+      left: 12px;
+      bottom: 12px;
+      padding: 6px 9px;
+      border-radius: 4px;
+      background: rgba(0, 0, 0, 0.75);
+      color: #fff;
+      font: 14px/1.3 sans-serif;
+      pointer-events: none;
+    }
+    #coordinates:empty { display: none; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <div id="coordinates" aria-live="polite"></div>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script>
+    const locationsCsvUrl = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vTIz2SsClkQTadzwUmAJ-QznMFOQXaXO4cixzYc8TImBDV4H7MU2RewKitOuPl6j_bbJ7h4zQD5YZTN/pub?output=csv';
+
+    function parseCsv(text) {
+      const rows = [];
+      let row = [];
+      let field = '';
+      let inQuotes = false;
+
+      for (let i = 0; i < text.length; i++) {
+        const char = text[i];
+        if (inQuotes) {
+          if (char === '"' && text[i + 1] === '"') {
+            field += '"';
+            i++;
+          } else if (char === '"') {
+            inQuotes = false;
+          } else {
+            field += char;
+          }
+        } else if (char === '"' && field.length === 0) {
+          inQuotes = true;
+        } else if (char === ',') {
+          row.push(field);
+          field = '';
+        } else if (char === '\n') {
+          row.push(field);
+          rows.push(row);
+          row = [];
+          field = '';
+        } else if (char !== '\r') {
+          field += char;
+        }
+      }
+
+      if (inQuotes) throw new Error('The locations CSV contains an unterminated quoted field');
+      if (row.length || field.length) {
+        row.push(field);
+        rows.push(row);
+      }
+      return rows;
+    }
+
+    async function init() {
+      const meta = await fetch('meta.json').then(r => r.json());
+      const coordinates = document.getElementById('coordinates');
+      const minZoom = meta.minZoom ?? 0;
+      const maxZoom = meta.maxZoom ?? 4;
+      const nativeZoom = meta.leafletNativeZ ?? maxZoom;
+      const zDir = `leaflet/${nativeZoom}`;
+      const tileSize = meta.tileSize || 4096;
+      const tileBounds = meta.leafletBounds;
+      const minX = 0;
+      const maxX = tileBounds.maxX - tileBounds.minX;
+      const minY = 0;
+      const maxY = tileBounds.maxY - tileBounds.minY;
+
+      const map = L.map('map', {
+        crs: L.CRS.Simple,
+        minZoom,
+        maxZoom,
+        zoomSnap: 1,
+        zoomDelta: 1
+      });
+
+      const southWest = map.unproject([minX * tileSize, (maxY + 1) * tileSize], nativeZoom);
+      const northEast = map.unproject([(maxX + 1) * tileSize, minY * tileSize], nativeZoom);
+      const bounds = L.latLngBounds(southWest, northEast);
+
+      L.tileLayer('leaflet/{z}/{x}/{y}.png', {
+        tileSize,
+        minZoom,
+        maxZoom,
+        minNativeZoom: minZoom,
+        maxNativeZoom: nativeZoom,
+        noWrap: true,
+        bounds,
+        tms: false
+      }).addTo(map);
+
+      const rootTile = new Image();
+      rootTile.src = 'leaflet/0/0/0.png';
+      await rootTile.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = rootTile.naturalWidth;
+      canvas.height = rootTile.naturalHeight;
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      if (!context) throw new Error('Unable to inspect the root map tile');
+      context.drawImage(rootTile, 0, 0);
+      const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+      const imageBounds = { minX: canvas.width, maxX: -1, minY: canvas.height, maxY: -1 };
+      for (let y = 0; y < canvas.height; y++) {
+        const row = y * canvas.width * 4;
+        for (let x = 0; x < canvas.width; x++) {
+          if (pixels[row + x * 4 + 3] === 0) continue;
+          imageBounds.minX = Math.min(imageBounds.minX, x);
+          imageBounds.maxX = Math.max(imageBounds.maxX, x);
+          imageBounds.minY = Math.min(imageBounds.minY, y);
+          imageBounds.maxY = y;
+        }
+      }
+      if (imageBounds.maxX < 0) throw new Error('The root map tile contains no rendered map');
+      imageBounds.maxX++;
+      imageBounds.maxY++;
+
+      const heightmapImage = new Image();
+      heightmapImage.src = 'heightmap.jpg';
+      await heightmapImage.decode();
+      const heightmapCanvas = document.createElement('canvas');
+      heightmapCanvas.width = heightmapImage.naturalWidth;
+      heightmapCanvas.height = heightmapImage.naturalHeight;
+      const heightmapContext = heightmapCanvas.getContext('2d', { willReadFrequently: true });
+      if (!heightmapContext) throw new Error('Unable to inspect the elevation image');
+      heightmapContext.drawImage(heightmapImage, 0, 0);
+      const heightmapPixels = heightmapContext.getImageData(
+        0, 0, heightmapCanvas.width, heightmapCanvas.height
+      ).data;
+      const heightmapBounds = {
+        minX: heightmapCanvas.width,
+        maxX: -1,
+        minY: heightmapCanvas.height,
+        maxY: -1
+      };
+      for (let y = 0; y < heightmapCanvas.height; y++) {
+        for (let x = 0; x < heightmapCanvas.width; x++) {
+          const pixel = (y * heightmapCanvas.width + x) * 4;
+          const brightness = (heightmapPixels[pixel] +
+            heightmapPixels[pixel + 1] + heightmapPixels[pixel + 2]) / 3;
+          if (brightness <= 35) continue;
+          heightmapBounds.minX = Math.min(heightmapBounds.minX, x);
+          heightmapBounds.maxX = Math.max(heightmapBounds.maxX, x);
+          heightmapBounds.minY = Math.min(heightmapBounds.minY, y);
+          heightmapBounds.maxY = Math.max(heightmapBounds.maxY, y);
+        }
+      }
+      if (heightmapBounds.maxX < 0) throw new Error('The elevation image contains no usable map data');
+      heightmapBounds.maxX++;
+      heightmapBounds.maxY++;
+
+      map.setMaxBounds(bounds.pad(0.1));
+      map.fitBounds(bounds);
+
+      const region = meta.region;
+      const pitch = meta.rotation.x * Math.PI / 180;
+      const yaw = meta.rotation.y * Math.PI / 180;
+      const project = (x, y, z) => ({
+        x: Math.cos(yaw) * x + Math.sin(yaw) * z,
+        y: Math.sin(pitch) * (-Math.sin(yaw) * x + Math.cos(yaw) * z) -
+          Math.cos(pitch) * y
+      });
+      // Calibrate the northeast markers to The Smelly Fish and the two supplied references.
+      const calibrationAnchor = { x: 409, z: 3553 };
+      const calibrationReferences = [
+        { sourceX: 2284, sourceZ: 661, targetX: 2200, targetZ: 750 },
+        { sourceX: 2460, sourceZ: 2445, targetX: 2250, targetZ: 2650 }
+      ];
+      const sourceOffsets = calibrationReferences.map(reference => ({
+        x: reference.sourceX - calibrationAnchor.x,
+        z: reference.sourceZ - calibrationAnchor.z,
+        y: project(reference.targetX, 0, reference.targetZ).y -
+          project(reference.sourceX, 0, reference.sourceZ).y
+      }));
+      const calibrationDeterminant =
+        sourceOffsets[0].x * sourceOffsets[1].z -
+        sourceOffsets[1].x * sourceOffsets[0].z;
+      const correctionX = (
+        sourceOffsets[0].y * sourceOffsets[1].z -
+        sourceOffsets[1].y * sourceOffsets[0].z
+      ) / calibrationDeterminant;
+      const correctionZ = (
+        sourceOffsets[0].x * sourceOffsets[1].y -
+        sourceOffsets[1].x * sourceOffsets[0].y
+      ) / calibrationDeterminant;
+      const smoothstep = value => {
+        const clamped = Math.max(0, Math.min(1, value));
+        return clamped * clamped * (3 - 2 * clamped);
+      };
+      const markerScreenOffsets = new Map([
+        ['Al Hayat', -120],
+        ['The Oasis', -70],
+        ['Hot Air Balloon Convoy', -70],
+        ['Darvaza', -70],
+        ['El Mirador', 35],
+        ['Pirates Cape', -35],
+        ['Bandit Island', -140]
+      ]);
+      const markerScreenYOffset = (x, z, name) => {
+        const eastWeight = smoothstep(
+          (x - calibrationAnchor.x) /
+          (calibrationReferences[0].sourceX - calibrationAnchor.x)
+        );
+        const northWeight = smoothstep(
+          (calibrationAnchor.z - z) /
+          (calibrationAnchor.z - calibrationReferences[1].sourceZ)
+        );
+        return (correctionX * (x - calibrationAnchor.x) +
+          correctionZ * (z - calibrationAnchor.z)) * eastWeight * northWeight +
+          (markerScreenOffsets.get(name) ?? 0);
+      };
+      const mappedCoordinates = (x, y, z, name) => {
+        const point = project(x, y, z);
+        point.y += markerScreenYOffset(x, z, name);
+        const horizontalZ = (point.y + Math.cos(pitch) * y) / Math.sin(pitch);
+        return {
+          x: Math.round(Math.cos(yaw) * point.x - Math.sin(yaw) * horizontalZ),
+          z: Math.round(Math.sin(yaw) * point.x + Math.cos(yaw) * horizontalZ)
+        };
+      };
+      const projectedCorners = [
+        project(region.minX, 0, region.minZ),
+        project(region.minX, 0, region.maxZ),
+        project(region.maxX, 0, region.minZ),
+        project(region.maxX, 0, region.maxZ)
+      ];
+      const projectedBounds = {
+        minX: Math.min(...projectedCorners.map(point => point.x)),
+        maxX: Math.max(...projectedCorners.map(point => point.x)),
+        minY: Math.min(...projectedCorners.map(point => point.y)),
+        maxY: Math.max(...projectedCorners.map(point => point.y))
+      };
+      const xPerPixel = (projectedBounds.maxX - projectedBounds.minX) /
+        (imageBounds.maxX - imageBounds.minX);
+      const yPerPixel = (projectedBounds.maxY - projectedBounds.minY) /
+        (imageBounds.maxY - imageBounds.minY);
+      const xTolerance = Math.ceil(
+        Math.abs(Math.cos(yaw) * xPerPixel) +
+        Math.abs(Math.sin(yaw) / Math.sin(pitch) * yPerPixel)
+      );
+      const zTolerance = Math.ceil(
+        Math.abs(Math.sin(yaw) * xPerPixel) +
+        Math.abs(Math.cos(yaw) / Math.sin(pitch) * yPerPixel)
+      );
+
+      const worldToLatLng = (x, y, z, name) => {
+        const point = project(x, y, z);
+        point.y += markerScreenYOffset(x, z, name);
+        const imageX = imageBounds.minX +
+          ((point.x - projectedBounds.minX) / (projectedBounds.maxX - projectedBounds.minX)) *
+          (imageBounds.maxX - imageBounds.minX);
+        const imageY = imageBounds.minY +
+          ((point.y - projectedBounds.minY) / (projectedBounds.maxY - projectedBounds.minY)) *
+          (imageBounds.maxY - imageBounds.minY);
+        return map.unproject([imageX, imageY], 0);
+      };
+
+      const sampleElevation = (xRatio, yRatio) => {
+        const x = Math.floor(heightmapBounds.minX +
+          xRatio * (heightmapBounds.maxX - heightmapBounds.minX - 1));
+        const y = Math.floor(heightmapBounds.minY +
+          yRatio * (heightmapBounds.maxY - heightmapBounds.minY - 1));
+        const pixel = (y * heightmapCanvas.width + x) * 4;
+        const brightness = (heightmapPixels[pixel] +
+          heightmapPixels[pixel + 1] + heightmapPixels[pixel + 2]) / 3;
+        return Math.round(brightness / 255 * 319);
+      };
+
+      const csvResponse = await fetch(locationsCsvUrl);
+      if (!csvResponse.ok) throw new Error(`Unable to load locations CSV (${csvResponse.status})`);
+      const csvRows = parseCsv(await csvResponse.text());
+      const headers = csvRows.shift()?.map((header, index) =>
+        index === 0 ? header.replace(/^\uFEFF/, '') : header
+      );
+      if (!headers) throw new Error('The locations CSV is empty');
+      const requiredHeaders = [
+        'Name', 'x-Coord', 'y-Coord', 'z-Coord', 'Area Type', 'Mob Threat',
+        'Bandit Threat', 'Number of Chests', 'Legendary'
+      ];
+      const missingHeaders = requiredHeaders.filter(header => !headers.includes(header));
+      if (missingHeaders.length) throw new Error(`Locations CSV is missing columns: ${missingHeaders.join(', ')}`);
+      const column = Object.fromEntries(headers.map((header, index) => [header, index]));
+      const markers = L.featureGroup().addTo(map);
+      let hoveredLocation = null;
+
+      csvRows.forEach((row, index) => {
+        if (row.every(value => value.trim() === '')) return;
+        const name = row[column.Name]?.trim();
+        const xValue = row[column['x-Coord']]?.trim();
+        const yValue = row[column['y-Coord']]?.trim();
+        const zValue = row[column['z-Coord']]?.trim();
+        const x = Number(xValue);
+        const y = Number(yValue);
+        const z = Number(zValue);
+        if (!name || !xValue || !yValue || !zValue ||
+            !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
+          throw new Error(`Invalid location on CSV row ${index + 2}`);
+        }
+        if (x < region.minX || x > region.maxX || z < region.minZ || z > region.maxZ) {
+          throw new Error(`Location "${name}" is outside the mapped region`);
+        }
+
+        const values = Object.fromEntries(requiredHeaders.map(header => [
+          header,
+          row[column[header]]?.trim() ?? ''
+        ]));
+        const mapPosition = mappedCoordinates(x, y, z, name);
+        const popup = document.createElement('div');
+        const title = document.createElement('strong');
+        title.textContent = name;
+        popup.append(title);
+        const details = [
+          ['Area', values['Area Type']],
+          ['Sheet coordinates', `X ${x}, Y ${y}, Z ${z}`],
+          ['Approx. map position', `X ${mapPosition.x}, Z ${mapPosition.z}`],
+          ['Chests', values['Number of Chests']],
+          ['Mob threat', values['Mob Threat']],
+          ['Bandit threat', values['Bandit Threat']],
+          ['Legendary', values.Legendary]
+        ];
+        details.forEach(([label, value]) => {
+          if (!value) return;
+          const line = document.createElement('div');
+          line.textContent = `${label}: ${value}`;
+          popup.append(line);
+        });
+
+        L.circleMarker(worldToLatLng(x, y, z, name), {
+          radius: 7,
+          color: '#382b08',
+          weight: 2,
+          fillColor: '#ffd54a',
+          fillOpacity: 0.95,
+          bubblingMouseEvents: false
+        }).on('mouseover', () => {
+          hoveredLocation = { x: mapPosition.x, y, z: mapPosition.z };
+          coordinates.textContent =
+            `X: ${mapPosition.x}  Y: ${y}  Z: ${mapPosition.z}`;
+        }).on('mouseout', () => {
+          hoveredLocation = null;
+          coordinates.textContent = '';
+        }).bindTooltip(name).bindPopup(popup).addTo(markers);
+      });
+
+      map.on('mousemove', (event) => {
+        if (hoveredLocation) {
+          coordinates.textContent =
+            `X: ${hoveredLocation.x}  Y: ${hoveredLocation.y}  Z: ${hoveredLocation.z}`;
+          return;
+        }
+        if (!bounds.contains(event.latlng)) {
+          coordinates.textContent = '';
+          return;
+        }
+
+        const imagePoint = map.project(event.latlng, 0);
+        const imageXRatio =
+          (imagePoint.x - imageBounds.minX) / (imageBounds.maxX - imageBounds.minX);
+        const imageYRatio =
+          (imagePoint.y - imageBounds.minY) / (imageBounds.maxY - imageBounds.minY);
+        if (imageXRatio < 0 || imageXRatio > 1 || imageYRatio < 0 || imageYRatio > 1) {
+          coordinates.textContent = '';
+          return;
+        }
+        const estimatedY = sampleElevation(imageXRatio, imageYRatio);
+        const screenX = projectedBounds.minX +
+          imageXRatio *
+          (projectedBounds.maxX - projectedBounds.minX);
+        const screenY = projectedBounds.minY +
+          imageYRatio *
+          (projectedBounds.maxY - projectedBounds.minY);
+        const horizontalScreenY = (screenY + Math.cos(pitch) * estimatedY) / Math.sin(pitch);
+        const rawX = Math.cos(yaw) * screenX - Math.sin(yaw) * horizontalScreenY;
+        const rawZ = Math.sin(yaw) * screenX + Math.cos(yaw) * horizontalScreenY;
+        const snapToRegion = (value, min, max, tolerance) => {
+          if (value < min - tolerance || value > max + tolerance) return null;
+          if (value <= min + tolerance) return min;
+          if (value >= max - tolerance) return max;
+          return Math.round(value);
+        };
+        const x = snapToRegion(rawX, region.minX, region.maxX, xTolerance);
+        const z = snapToRegion(rawZ, region.minZ, region.maxZ, zTolerance);
+        if (x === null || z === null) {
+          coordinates.textContent = '';
+          return;
+        }
+
+        coordinates.textContent = `X: ${x}  Y: ~${estimatedY}  Z: ${z}`;
+      });
+
+      map.on('mouseout', () => {
+        coordinates.textContent = '';
+      });
+    }
+    init().catch(err => {
+      document.body.innerHTML = '<pre style="color:#f66;padding:16px">' + err + '</pre>';
+      console.error(err);
+    });
+  </script>
+</body>
+</html>
