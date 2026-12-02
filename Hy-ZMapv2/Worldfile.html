@@ -330,6 +330,7 @@
           header,
           row[column[header]]?.trim() ?? ''
         ]));
+        const isDungeon = /^(?:dungeon|\[dungeon\])$/i.test(values['Area Type']);
         const mapPosition = mappedCoordinates(x, y, z, name);
         const popup = document.createElement('div');
         const title = document.createElement('strong');
@@ -373,7 +374,7 @@
           radius: 7,
           color: '#382b08',
           weight: 2,
-          fillColor: '#ffd54a',
+          fillColor: isDungeon ? '#3b82f6' : '#ffd54a',
           fillOpacity: 0.95,
           bubblingMouseEvents: false
         }).on('mouseover', () => {
