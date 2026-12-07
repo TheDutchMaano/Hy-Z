@@ -21,6 +21,21 @@
       pointer-events: none;
     }
     #coordinates:empty { display: none; }
+    .marker-toggle {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 9px;
+      background: #fff;
+      color: #111;
+      font: 13px/1 sans-serif;
+      cursor: pointer;
+      user-select: none;
+    }
+    .marker-toggle input {
+      margin: 0;
+      cursor: pointer;
+    }
     .threat-level--low { color: #5a9e55; }
     .threat-level--medium { color: #d88900; }
     .threat-level--high { color: #d62828; }
@@ -308,6 +323,33 @@
       const column = Object.fromEntries(headers.map((header, index) => [header, index]));
       const markers = L.featureGroup().addTo(map);
       let hoveredLocation = null;
+
+      const MarkerToggle = L.Control.extend({
+        onAdd: () => {
+          const container = L.DomUtil.create('div', 'leaflet-bar');
+          const label = document.createElement('label');
+          label.className = 'marker-toggle';
+          const checkbox = document.createElement('input');
+          checkbox.type = 'checkbox';
+          checkbox.checked = true;
+          checkbox.setAttribute('aria-label', 'Show markers');
+          label.append(checkbox, 'Markers');
+          container.append(label);
+
+          L.DomEvent.disableClickPropagation(container);
+          checkbox.addEventListener('change', () => {
+            if (checkbox.checked) {
+              markers.addTo(map);
+            } else {
+              markers.removeFrom(map);
+              hoveredLocation = null;
+              coordinates.textContent = '';
+            }
+          });
+          return container;
+        }
+      });
+      new MarkerToggle({ position: 'topleft' }).addTo(map);
 
       csvRows.forEach((row, index) => {
         if (row.every(value => value.trim() === '')) return;
