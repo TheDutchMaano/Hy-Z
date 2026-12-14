@@ -45,14 +45,113 @@
       font-weight: 700;
       text-shadow: 0 0 3px #ffd700, 0 0 8px rgba(255, 215, 0, 0.8);
     }
+    .location-dialog {
+      width: min(960px, calc(100vw - 32px));
+      height: min(780px, calc(100vh - 32px));
+      max-width: none;
+      max-height: none;
+      padding: 0;
+      border: 0;
+      border-radius: 8px;
+      overflow: hidden;
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+    }
+    .location-dialog[open] {
+      display: flex;
+      flex-direction: column;
+    }
+    .location-dialog::backdrop { background: rgba(0, 0, 0, 0.68); }
+    .location-dialog-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 14px;
+      background: #fff;
+      color: #111;
+      font: 600 16px/1.2 sans-serif;
+    }
+    .location-dialog-header h2 { margin: 0; font: inherit; }
+    .location-dialog-close {
+      border: 0;
+      padding: 2px 6px;
+      background: transparent;
+      color: #333;
+      font: 24px/1 sans-serif;
+      cursor: pointer;
+    }
+    .location-dialog iframe {
+      display: block;
+      flex: 1;
+      min-height: 0;
+      width: 100%;
+      border: 0;
+      background: #fff;
+    }
+    @media (max-width: 600px) {
+      .location-dialog {
+        width: calc(100vw - 16px);
+        height: calc(100vh - 16px);
+        border-radius: 6px;
+      }
+    }
   </style>
 </head>
 <body>
   <div id="map"></div>
   <div id="coordinates" aria-live="polite"></div>
+  <dialog id="location-dialog" class="location-dialog" aria-labelledby="location-dialog-title">
+    <header class="location-dialog-header">
+      <h2 id="location-dialog-title"></h2>
+      <button id="location-dialog-close" class="location-dialog-close" type="button" aria-label="Close location page">&times;</button>
+    </header>
+    <iframe id="location-frame" title="Location page"></iframe>
+  </dialog>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script>
     const locationsCsvUrl = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vTIz2SsClkQTadzwUmAJ-QznMFOQXaXO4cixzYc8TImBDV4H7MU2RewKitOuPl6j_bbJ7h4zQD5YZTN/pub?output=csv';
+    const locationPageAliases = {
+      'Hot Air Balloon Convoy': 'TheBalloons',
+      'Blackgate Garrison': 'TheBlackgateGarrison',
+      'Mt. Orbis': 'Mt.Orbis',
+      'The Roost of Kharu': 'TheRoostofKharu',
+      'Vespera Catacombs&Underground': 'VesperaCatacombsAndUnderground'
+    };
+
+    function locationPagePath(name) {
+      const pageName = locationPageAliases[name] ??
+        name.split(/[^a-z0-9]+/i).filter(Boolean)
+          .map(word => word[0].toUpperCase() + word.slice(1))
+          .join('');
+      return `../locations/${pageName}.html`;
+    }
+
+    const locationDialog = document.getElementById('location-dialog');
+    const locationDialogTitle = document.getElementById('location-dialog-title');
+    const locationFrame = document.getElementById('location-frame');
+    document.getElementById('location-dialog-close').addEventListener('click', () => {
+      locationDialog.close();
+    });
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && locationDialog.open) {
+        event.preventDefault();
+        locationDialog.close();
+      }
+    });
+    locationFrame.addEventListener('load', () => {
+      const frameDocument = locationFrame.contentDocument;
+      frameDocument.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || !locationDialog.open ||
+            frameDocument.querySelector('.lightbox.active')) {
+          return;
+        }
+        event.preventDefault();
+        locationDialog.close();
+      }, true);
+    });
+    locationDialog.addEventListener('close', () => {
+      locationFrame.src = 'about:blank';
+    });
 
     function parseCsv(text) {
       const rows = [];
@@ -376,7 +475,17 @@
         const mapPosition = mappedCoordinates(x, y, z, name);
         const popup = document.createElement('div');
         const title = document.createElement('strong');
-        title.textContent = name;
+        const locationLink = document.createElement('a');
+        locationLink.href = locationPagePath(name);
+        locationLink.textContent = name;
+        locationLink.addEventListener('click', event => {
+          event.preventDefault();
+          locationDialogTitle.textContent = name;
+          locationFrame.title = `${name} location page`;
+          locationFrame.src = locationLink.href;
+          locationDialog.showModal();
+        });
+        title.append(locationLink);
         popup.append(title);
         const details = [
           ['Area', values['Area Type']],
