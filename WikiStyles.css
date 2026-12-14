@@ -7,7 +7,11 @@
         .nav-button{display:inline-block;padding:.35rem .65rem;color:#ffe9c9;background:linear-gradient(180deg,#4b3726 0%,#382717 100%);border:1px solid rgba(0,0,0,.6);border-radius:4px;text-transform:uppercase;font-weight:700;font-size:.82rem;letter-spacing:.06em}
         .nav-button:hover{transform:translateY(-2px);color:#fff;border-color:var(--link)}
         .nav-button.active{border-color:var(--link);background:linear-gradient(180deg,#5a3f2c 0%,#3a271b 100%)}
+        .store-button{color:#2f2219;background:linear-gradient(180deg,#ffd36b 0%,#e99a20 100%);border-color:#9c6418;box-shadow:0 0 10px rgba(255,165,0,.35);transition:transform .2s ease,color .2s ease,border-color .2s ease,box-shadow .2s ease,background .2s ease}
+        .store-button:hover{color:#24180d;background:linear-gradient(180deg,#ffe4a3 0%,#f2ad3b 100%);border-color:#ffe3a0;box-shadow:0 0 14px rgba(255,183,66,.65)}
+        .store-button:focus-visible{outline:2px solid #fff0c2;outline-offset:2px}
         @media(max-width:640px){.site-bar-inner{padding:.5rem .9rem}.nav-button{padding:.25rem .5rem;font-size:.72rem}}
+        @media(max-width:360px){.site-bar-inner{padding-inline:.65rem}.site-nav{gap:.25rem}.nav-button{padding:.22rem .32rem;font-size:.68rem;letter-spacing:.03em}}
         :root {
             --bg: #222;
             --panel: #2b2b2b;
